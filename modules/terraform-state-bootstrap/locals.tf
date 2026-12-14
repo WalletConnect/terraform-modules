@@ -27,5 +27,6 @@ locals {
       locks    = [for path in role.state_paths : "${path}.tflock"]
     })
   }
-  role_arns = [for name in keys(local.roles) : "arn:aws:iam::${local.account_id}:role/${name}"]
+  tfc_trusted = anytrue([for role in var.roles : length(role.tfc_subjects) > 0])
+  role_arns   = [for name in keys(local.roles) : "arn:aws:iam::${local.account_id}:role/${name}"]
 }

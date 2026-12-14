@@ -7,7 +7,7 @@ It manages:
 - **State bucket** (`bucket_name`): versioned, SSE-KMS, public access blocked, old versions kept 90 days (newest 50 always).
 - **State key** (`alias/terraform-state-<repo>`): encrypts the bucket.
 - **Secrets key** (`alias/terraform-secrets-<repo>`): encrypts the repo's SOPS file of Terraform secrets (provider tokens and secret variables).
-- **Runner roles** (`terraform-<repo>-<key>`): assumed by GitHub Actions through OIDC.
+- **Runner roles** (`terraform-<repo>-<key>`): assumed by GitHub Actions through OIDC, and optionally by HCP Terraform runs (`tfc_subjects`).
 
 Both keys are multi-region keys (`mrk-` IDs) with no replica, so a replica can be added in another region later without re-encrypting anything. Only the state admins can create or promote a replica (`kms:ReplicateKey`, `kms:UpdatePrimaryRegion`): a replica has its own key policy. Only they can move or delete the aliases (`kms:UpdateAlias`, `kms:DeleteAlias`), so an alias always points at its key. Still pin SOPS rules to the key ARN.
 
@@ -77,6 +77,12 @@ One role per trust level, so a job that runs unreviewed code cannot apply:
 - **apply:** only GitHub environment subjects (`environment:<name>`), and the environment must have required reviewers. Never give a job that checks out a PR or an input ref an apply role.
 - **apply for throwaway environments** (dev pools): its own role, with `state_paths` limited to their keys, so it can never touch the main state.
 
+### HCP Terraform runs
+
+While roots still run in HCP Terraform, `tfc_subjects` lets its dynamic credentials assume the same roles: the plan role for `run_phase:plan` (set it as `TFC_AWS_PLAN_ROLE_ARN`), the apply role for `run_phase:apply` (`TFC_AWS_APPLY_ROLE_ARN`). Name each workspace; the module refuses a wildcard workspace and refuses `run_phase:plan` on a role that is not `read_only`, because speculative plans run code from pull requests. The runs then get into the bucket and keys like any runner role, to read other roots' state or the secrets file.
+
+Trusting HCP Terraform means whoever controls its token signing can assume these roles. Use it for a migration only, and remove the subjects when the last root has moved.
+
 ## Rules for callers
 
 - The root that calls this module (`bootstrap`) is applied only from an allowlisted person's laptop with the Administrator SSO role, never from CI. The policies deny bucket and key changes to the runner roles.
@@ -91,7 +97,7 @@ Terraform cannot keep its state in a bucket that does not exist yet. So, once pe
 2. **Import:** the caller's bootstrap root, with its S3 backend pointing at that bucket, imports `module.<name>.aws_s3_bucket.state`, `module.<name>.aws_kms_key.state`, `module.<name>.aws_kms_key.secrets` and the two `aws_kms_alias` (import IDs: bucket name, key ID, alias name). Runner roles that already exist are imported as `module.<name>.aws_iam_role.terraform["terraform-<repo>-<key>"]`.
 3. **Apply:** a reviewed `terraform plan -target=module.<name>` then `apply`. It sets versioning, lifecycle and tags, creates the roles, and puts the key policies, the role policies and the bucket policy. The plan must replace and delete nothing. Run it as one of `state_admins`: the bucket and key policies lock everyone else out.
 
-Prerequisite: the GitHub OIDC provider `token.actions.githubusercontent.com` exists in the account.
+Prerequisite: the GitHub OIDC provider `token.actions.githubusercontent.com` exists in the account, and with `tfc_subjects` the HCP Terraform one (`app.terraform.io`, audience `aws.workload.identity`).
 
 ## Limits
 

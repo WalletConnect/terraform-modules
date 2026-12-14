@@ -4,6 +4,11 @@ data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
 }
 
+data "aws_iam_openid_connect_provider" "tfc" {
+  count = local.tfc_trusted ? 1 : 0
+  url   = "https://${var.tfc_hostname}"
+}
+
 data "aws_iam_policy_document" "trust" {
   for_each = local.roles
 
@@ -27,13 +32,39 @@ data "aws_iam_policy_document" "trust" {
       values   = each.value.subjects
     }
   }
+
+  dynamic "statement" {
+    for_each = length(each.value.tfc_subjects) > 0 ? [each.value.tfc_subjects] : []
+
+    content {
+      actions = ["sts:AssumeRoleWithWebIdentity"]
+
+      principals {
+        type        = "Federated"
+        identifiers = [data.aws_iam_openid_connect_provider.tfc[0].arn]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "${var.tfc_hostname}:aud"
+        values   = [var.tfc_audience]
+      }
+
+      # StringLike: a subject may name its project as "*".
+      condition {
+        test     = "StringLike"
+        variable = "${var.tfc_hostname}:sub"
+        values   = statement.value
+      }
+    }
+  }
 }
 
 resource "aws_iam_role" "terraform" {
   for_each = local.roles
 
   name                 = each.key
-  description          = "${var.github_org}/${var.github_repo} Terraform, GitHub Actions OIDC (terraform-state-bootstrap)"
+  description          = "${var.github_org}/${var.github_repo} Terraform, GitHub Actions${length(each.value.tfc_subjects) > 0 ? " and HCP Terraform" : ""} OIDC (terraform-state-bootstrap)"
   assume_role_policy   = data.aws_iam_policy_document.trust[each.key].json
   max_session_duration = each.value.max_session_duration
 }
