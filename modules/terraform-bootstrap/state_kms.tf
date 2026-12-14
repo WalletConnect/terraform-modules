@@ -130,7 +130,7 @@ data "aws_iam_policy_document" "state_key" {
 # Multi-region so a replica can be added later (disaster recovery) without a new key
 # and re-encryption. No replica is created here.
 resource "aws_kms_key" "state" {
-  description             = "Terraform state in ${var.bucket_name} (terraform-state-bootstrap)"
+  description             = "Terraform state in ${var.bucket_name} (terraform-bootstrap)"
   enable_key_rotation     = true
   multi_region            = true
   deletion_window_in_days = 30

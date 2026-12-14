@@ -64,7 +64,7 @@ resource "aws_iam_role" "terraform" {
   for_each = local.roles
 
   name                 = each.key
-  description          = "${var.github_org}/${var.github_repo} Terraform, GitHub Actions${length(each.value.tfc_subjects) > 0 ? " and HCP Terraform" : ""} OIDC (terraform-state-bootstrap)"
+  description          = "${var.github_org}/${var.github_repo} Terraform, GitHub Actions${length(each.value.tfc_subjects) > 0 ? " and HCP Terraform" : ""} OIDC (terraform-bootstrap)"
   assume_role_policy   = data.aws_iam_policy_document.trust[each.key].json
   max_session_duration = each.value.max_session_duration
 }
@@ -107,10 +107,14 @@ data "aws_iam_policy_document" "state_access" {
     resources = [aws_kms_key.state.arn]
   }
 
-  statement {
-    sid       = "DecryptTerraformSecrets"
-    actions   = ["kms:Decrypt"]
-    resources = [aws_kms_key.secrets.arn]
+  dynamic "statement" {
+    for_each = aws_kms_key.secrets
+
+    content {
+      sid       = "DecryptTerraformSecrets"
+      actions   = ["kms:Decrypt"]
+      resources = [statement.value.arn]
+    }
   }
 
   # Reads a plan needs that ReadOnlyAccess does not grant. Add here, not per repo.
@@ -186,7 +190,7 @@ data "aws_iam_policy_document" "guard" {
     sid       = "DenyKeyPolicyChanges"
     effect    = "Deny"
     actions   = ["kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:CreateGrant", "kms:ReplicateKey", "kms:UpdatePrimaryRegion", "kms:UpdateAlias", "kms:DeleteAlias"]
-    resources = [aws_kms_key.state.arn, aws_kms_key.secrets.arn]
+    resources = concat([aws_kms_key.state.arn], aws_kms_key.secrets[*].arn)
   }
 }
 

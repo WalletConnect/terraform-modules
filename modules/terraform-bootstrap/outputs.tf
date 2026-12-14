@@ -9,8 +9,8 @@ output "state_key_arn" {
 }
 
 output "secrets_key_arn" {
-  description = "KMS key for this repo's SOPS secrets file. Put it in .sops.yaml."
-  value       = aws_kms_key.secrets.arn
+  description = "KMS key for this repo's SOPS secrets file. Put it in .sops.yaml. Null when create_secrets_key is false."
+  value       = one(aws_kms_key.secrets[*].arn)
 }
 
 output "role_arns" {

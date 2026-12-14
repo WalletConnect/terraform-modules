@@ -6,6 +6,8 @@ locals {
 # Encrypts this repo's Terraform secrets file (SOPS). People encrypt and decrypt,
 # runner roles only decrypt, and only the state admins can change the key.
 data "aws_iam_policy_document" "secrets_key" {
+  count = var.create_secrets_key ? 1 : 0
+
   # Standard root statement: IAM policies apply and the key can never be orphaned.
   statement {
     sid       = "EnableIamPolicies"
@@ -154,14 +156,18 @@ data "aws_iam_policy_document" "secrets_key" {
 
 # Multi-region, like the state key.
 resource "aws_kms_key" "secrets" {
-  description             = "Terraform secrets (SOPS) of ${var.github_org}/${var.github_repo} (terraform-state-bootstrap)"
+  count = var.create_secrets_key ? 1 : 0
+
+  description             = "Terraform secrets (SOPS) of ${var.github_org}/${var.github_repo} (terraform-bootstrap)"
   enable_key_rotation     = true
   multi_region            = true
   deletion_window_in_days = 30
-  policy                  = data.aws_iam_policy_document.secrets_key.json
+  policy                  = data.aws_iam_policy_document.secrets_key[0].json
 }
 
 resource "aws_kms_alias" "secrets" {
+  count = var.create_secrets_key ? 1 : 0
+
   name          = "alias/terraform-secrets-${var.github_repo}"
-  target_key_id = aws_kms_key.secrets.key_id
+  target_key_id = aws_kms_key.secrets[0].key_id
 }

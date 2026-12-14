@@ -23,10 +23,21 @@ variable "state_admins" {
   }
 }
 
+variable "create_secrets_key" {
+  description = "Create the KMS key for this repo's SOPS secrets file, its alias, and the runner roles' decrypt grant. False for a repo whose SOPS key is managed elsewhere: grant its runner roles decrypt with extra_statements."
+  type        = bool
+  default     = true
+}
+
 variable "repo_admins" {
   description = "Identity Center usernames allowed to encrypt and decrypt this repo's Terraform secrets (SOPS). They get no state access."
   type        = list(string)
   default     = []
+
+  validation {
+    condition     = var.create_secrets_key || length(var.repo_admins) == 0
+    error_message = "repo_admins only apply to the secrets key: leave it empty when create_secrets_key is false."
+  }
 }
 
 variable "oidc_subject_prefix" {

@@ -1,4 +1,4 @@
-# terraform-state-bootstrap
+# terraform-bootstrap
 
 Terraform state and secrets for one repo in one AWS account, without Terraform Cloud.
 
@@ -6,7 +6,7 @@ It manages:
 
 - **State bucket** (`bucket_name`): versioned, SSE-KMS, public access blocked, old versions kept 90 days (newest 50 always).
 - **State key** (`alias/terraform-state-<repo>`): encrypts the bucket.
-- **Secrets key** (`alias/terraform-secrets-<repo>`): encrypts the repo's SOPS file of Terraform secrets (provider tokens and secret variables).
+- **Secrets key** (`alias/terraform-secrets-<repo>`): encrypts the repo's SOPS file of Terraform secrets (provider tokens and secret variables). Optional, see below.
 - **Runner roles** (`terraform-<repo>-<key>`): assumed by GitHub Actions through OIDC, and optionally by HCP Terraform runs (`tfc_subjects`).
 
 Both keys are multi-region keys (`mrk-` IDs) with no replica, so a replica can be added in another region later without re-encrypting anything. Only the state admins can create or promote a replica (`kms:ReplicateKey`, `kms:UpdatePrimaryRegion`): a replica has its own key policy. Only they can move or delete the aliases (`kms:UpdateAlias`, `kms:DeleteAlias`), so an alias always points at its key. Still pin SOPS rules to the key ARN.
@@ -32,13 +32,26 @@ Plan roles (`read_only = true`) also get the reads a plan needs that `ReadOnlyAc
 
 Metadata reads on the bucket (`s3:GetBucket*` and similar) stay open, so AWS Config, Access Analyzer and Security Hub can audit it.
 
+## Files
+
+| File | AWS resources |
+|---|---|
+| `state_s3.tf` | the state bucket and its settings and policy |
+| `state_kms.tf` | the state KMS key, its policy and alias |
+| `secrets_kms.tf` | the secrets KMS key, its policy and alias |
+| `runner_iam.tf` | the runner IAM roles, their trust, managed policy and inline policies |
+
+## A repo that already has a SOPS key
+
+Set `create_secrets_key = false`. The module then creates no secrets key or alias, and gives the runner roles no grant for it. `repo_admins` must stay empty, and `secrets_key_arn` is null. If the runners must decrypt the existing key, grant it per role with `extra_statements`. The existing key keeps its own policy: this module does not protect it.
+
 ## Usage
 
 This repository is public. Keep people, account IDs and internal names out of it and out of the caller's public code: the caller passes them in as variables. In a private caller repo they can live in its `vars/<env>.tfvars`. In a public one they come from its encrypted secrets file locally and from GitHub environment secrets (`TF_VAR_state_admins` and so on) in CI.
 
 ```hcl
 module "state" {
-  source = "github.com/WalletConnect/terraform-modules//modules/terraform-state-bootstrap?ref=<commit-sha>"
+  source = "github.com/WalletConnect/terraform-modules//modules/terraform-bootstrap?ref=<commit-sha>"
 
   github_org      = var.github_org
   github_repo     = var.github_repo
@@ -93,8 +106,8 @@ Trusting HCP Terraform means whoever controls its token signing can assume these
 
 Terraform cannot keep its state in a bucket that does not exist yet. So, once per repo and account:
 
-1. **By hand, with the AWS CLI:** the bucket, the two keys with `--multi-region` (this cannot change later), their aliases `alias/terraform-state-<repo>` and `alias/terraform-secrets-<repo>`, and SSE-KMS on the bucket with the state key. No policies: the account's default key policy is enough until step 3.
-2. **Import:** the caller's bootstrap root, with its S3 backend pointing at that bucket, imports `module.<name>.aws_s3_bucket.state`, `module.<name>.aws_kms_key.state`, `module.<name>.aws_kms_key.secrets` and the two `aws_kms_alias` (import IDs: bucket name, key ID, alias name). Runner roles that already exist are imported as `module.<name>.aws_iam_role.terraform["terraform-<repo>-<key>"]`.
+1. **By hand, with the AWS CLI:** the bucket, the keys with `--multi-region` (this cannot change later), their aliases `alias/terraform-state-<repo>` and, unless `create_secrets_key = false`, `alias/terraform-secrets-<repo>`, and SSE-KMS on the bucket with the state key. No policies: the account's default key policy is enough until step 3.
+2. **Import:** the caller's bootstrap root, with its S3 backend pointing at that bucket, imports `module.<name>.aws_s3_bucket.state`, `module.<name>.aws_kms_key.state`, `module.<name>.aws_kms_alias.state`, and with the secrets key `module.<name>.aws_kms_key.secrets[0]` and `module.<name>.aws_kms_alias.secrets[0]` (import IDs: bucket name, key ID, alias name). Runner roles that already exist are imported as `module.<name>.aws_iam_role.terraform["terraform-<repo>-<key>"]`.
 3. **Apply:** a reviewed `terraform plan -target=module.<name>` then `apply`. It sets versioning, lifecycle and tags, creates the roles, and puts the key policies, the role policies and the bucket policy. The plan must replace and delete nothing. Run it as one of `state_admins`: the bucket and key policies lock everyone else out.
 
 Prerequisite: the GitHub OIDC provider `token.actions.githubusercontent.com` exists in the account, and with `tfc_subjects` the HCP Terraform one (`app.terraform.io`, audience `aws.workload.identity`).
