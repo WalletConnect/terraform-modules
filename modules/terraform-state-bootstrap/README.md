@@ -1,0 +1,96 @@
+# terraform-state-bootstrap
+
+Terraform state and secrets for one repo in one AWS account, without Terraform Cloud.
+
+It manages:
+
+- **State bucket** (`bucket_name`): versioned, SSE-KMS, public access blocked, old versions kept 90 days (newest 50 always).
+- **State key** (`alias/terraform-state-<repo>`): encrypts the bucket.
+- **Secrets key** (`alias/terraform-secrets-<repo>`): encrypts the repo's SOPS file of Terraform secrets (provider tokens and secret variables).
+- **Runner roles** (`terraform-<repo>-<key>`): assumed by GitHub Actions through OIDC.
+
+Both keys are multi-region keys (`mrk-` IDs) with no replica, so a replica can be added in another region later without re-encrypting anything. Only the state admins can create or promote a replica (`kms:ReplicateKey`, `kms:UpdatePrimaryRegion`): a replica has its own key policy. Only they can move or delete the aliases (`kms:UpdateAlias`, `kms:DeleteAlias`), so an alias always points at its key. Still pin SOPS rules to the key ARN.
+
+One call per repo per environment (AWS account), so each repo has its own bucket and keys, and several repos can share an account. The module does not decide how state keys are laid out inside the bucket: the caller's `backend` config does. It only takes the key globs each role may use (`state_paths`) and the keys runners must never write (`protected_paths`).
+
+## Who can do what
+
+| | State objects | State key | Secrets key | Bucket and key policies |
+|---|---|---|---|---|
+| `state_admins` (Identity Center users) | read, write | use | encrypt, decrypt | change |
+| `repo_admins` | no | no | encrypt, decrypt | no |
+| This repo's runner roles | their `state_paths` only; plan roles write only lock files; never `protected_paths` | use | decrypt | no |
+| Other repos' runner roles | no | no | no | no |
+| Anyone else, any SSO role included | no | no | no | no |
+| Account root user | break-glass | break-glass | break-glass | break-glass |
+
+Everything is enforced with explicit denies in the bucket and key policies, so `AdministratorAccess` does not get around it. Identity Center users are matched by session name (`aws:userid` = `*:<username>`) on roles under `/aws-reserved/sso.amazonaws.com/`, which customers cannot create.
+
+Metadata reads on the bucket (`s3:GetBucket*` and similar) stay open, so AWS Config, Access Analyzer and Security Hub can audit it.
+
+## Usage
+
+This repository is public. Keep people, account IDs and internal names out of it and out of the caller's public code: the caller passes them in as variables. In a private caller repo they can live in its `vars/<env>.tfvars`. In a public one they come from its encrypted secrets file locally and from GitHub environment secrets (`TF_VAR_state_admins` and so on) in CI.
+
+```hcl
+module "state" {
+  source = "github.com/WalletConnect/terraform-modules//modules/terraform-state-bootstrap?ref=<commit-sha>"
+
+  github_org      = var.github_org
+  github_repo     = var.github_repo
+  bucket_name     = var.bucket_name
+  state_admins    = var.state_admins # Identity Center usernames, e.g. ["alice@example.com"]
+  repo_admins     = var.repo_admins
+  roles           = var.roles
+  protected_paths = var.protected_paths
+}
+```
+
+With, for example:
+
+```hcl
+roles = {
+  plan = {
+    subjects       = ["pull_request", "ref:refs/heads/main"]
+    managed_policy = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+    state_paths    = ["terraform/my-org/my-service/*/staging/terraform.tfstate"]
+    read_only      = true
+  }
+  apply = {
+    subjects       = ["environment:Staging"]
+    managed_policy = "arn:aws:iam::aws:policy/AdministratorAccess"
+    state_paths    = ["terraform/my-org/my-service/*/staging/terraform.tfstate"]
+  }
+}
+protected_paths = ["terraform/my-org/my-service/bootstrap/staging/terraform.tfstate"]
+```
+
+## Runner roles
+
+One role per trust level, so a job that runs unreviewed code cannot apply:
+
+- **plan:** `pull_request` and the default branch. `ReadOnlyAccess` plus `extra_statements` for what a plan must read. `read_only = true`: it writes only lock files.
+- **apply:** only GitHub environment subjects (`environment:<name>`), and the environment must have required reviewers. Never give a job that checks out a PR or an input ref an apply role.
+- **apply for throwaway environments** (dev pools): its own role, with `state_paths` limited to their keys, so it can never touch the main state.
+
+## Rules for callers
+
+- The root that calls this module (`bootstrap`) is applied only from an allowlisted person's laptop with the Administrator SSO role, never from CI. The policies deny bucket and key changes to the runner roles.
+- Adding or removing a `state_admins` entry needs infra owner approval, not a regular PR review.
+- Once the objects are in state, nobody changes them by hand.
+
+## First run in an account
+
+Terraform cannot keep its state in a bucket that does not exist yet. So, once per repo and account:
+
+1. **By hand, with the AWS CLI:** the bucket, the two keys with `--multi-region` (this cannot change later), their aliases `alias/terraform-state-<repo>` and `alias/terraform-secrets-<repo>`, and SSE-KMS on the bucket with the state key. No policies: the account's default key policy is enough until step 3.
+2. **Import:** the caller's bootstrap root, with its S3 backend pointing at that bucket, imports `module.<name>.aws_s3_bucket.state`, `module.<name>.aws_kms_key.state`, `module.<name>.aws_kms_key.secrets` and the two `aws_kms_alias` (import IDs: bucket name, key ID, alias name). Runner roles that already exist are imported as `module.<name>.aws_iam_role.terraform["terraform-<repo>-<key>"]`.
+3. **Apply:** a reviewed `terraform plan -target=module.<name>` then `apply`. It sets versioning, lifecycle and tags, creates the roles, and puts the key policies, the role policies and the bucket policy. The plan must replace and delete nothing. Run it as one of `state_admins`: the bucket and key policies lock everyone else out.
+
+Prerequisite: the GitHub OIDC provider `token.actions.githubusercontent.com` exists in the account.
+
+## Limits
+
+- Another human admin can still edit a `terraform-*` role's trust policy. Closing that needs an SCP (an org-level change) or an alert.
+- A plan role runs code from pull requests, which can print state it can read.
+- Reviewers who approve an apply job can make it read state.
