@@ -82,6 +82,20 @@ data "aws_iam_policy_document" "state_access" {
     resources = [aws_kms_key.secrets.arn]
   }
 
+  # Reads a plan needs that ReadOnlyAccess does not grant. Add here, not per repo.
+  dynamic "statement" {
+    for_each = each.value.read_only ? [1] : []
+
+    content {
+      sid     = "ReadOnlyAccessGaps"
+      actions = ["oam:ListTagsForResource"]
+      resources = [
+        "arn:aws:oam:*:${local.account_id}:link/*",
+        "arn:aws:oam:*:${local.account_id}:sink/*",
+      ]
+    }
+  }
+
   dynamic "statement" {
     for_each = each.value.extra_statements
 

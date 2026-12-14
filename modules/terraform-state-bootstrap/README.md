@@ -26,6 +26,10 @@ One call per repo per environment (AWS account), so each repo has its own bucket
 
 Everything is enforced with explicit denies in the bucket and key policies, so `AdministratorAccess` does not get around it. Identity Center users are matched by session name (`aws:userid` = `*:<username>`) on roles under `/aws-reserved/sso.amazonaws.com/`, which customers cannot create.
 
+Uploads without encryption headers get the bucket default (SSE-KMS with the state key), so a backend config needs no `encrypt` or `kms_key_id`. Headers that name another algorithm or key are denied, and so is `aws:kms` without a key ID (S3 would use `aws/s3`).
+
+Plan roles (`read_only = true`) also get the reads a plan needs that `ReadOnlyAccess` lacks (`ReadOnlyAccessGaps`, today `oam:ListTagsForResource`).
+
 Metadata reads on the bucket (`s3:GetBucket*` and similar) stay open, so AWS Config, Access Analyzer and Security Hub can audit it.
 
 ## Usage

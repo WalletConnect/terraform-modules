@@ -178,6 +178,10 @@ data "aws_iam_policy_document" "state_bucket" {
     }
   }
 
+  # An upload without encryption headers gets the bucket default, the state key, so
+  # callers need no key ARN in their backend config. Only headers naming something
+  # else are denied. Each statement checks that its header is present (Null = false):
+  # a negated condition alone is true when the header is absent.
   statement {
     sid       = "DenyNonKmsUploads"
     effect    = "Deny"
@@ -190,7 +194,13 @@ data "aws_iam_policy_document" "state_bucket" {
     }
 
     condition {
-      test     = "StringNotEqualsIfExists"
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "StringNotEquals"
       variable = "s3:x-amz-server-side-encryption"
       values   = ["aws:kms"]
     }
@@ -208,9 +218,40 @@ data "aws_iam_policy_document" "state_bucket" {
     }
 
     condition {
-      test     = "StringNotEqualsIfExists"
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "StringNotEquals"
       variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
       values   = [aws_kms_key.state.arn]
+    }
+  }
+
+  # aws:kms without a key ID makes S3 use the AWS managed key aws/s3, not the state key.
+  statement {
+    sid       = "DenyKmsWithoutKeyId"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = ["true"]
     }
   }
 
