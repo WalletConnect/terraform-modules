@@ -3,8 +3,9 @@ locals {
   secrets_key_encrypt = ["kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
 }
 
-# Encrypts this repo's Terraform secrets file (SOPS). People encrypt and decrypt,
-# runner roles only decrypt, and only the state admins can change the key.
+# Encrypts this repo's Terraform secrets file (SOPS). People and admin roles encrypt
+# and decrypt, runner roles only decrypt, and only state admins and admin roles can
+# change the key.
 data "aws_iam_policy_document" "secrets_key" {
   count = var.create_secrets_key ? 1 : 0
 
@@ -34,7 +35,7 @@ data "aws_iam_policy_document" "secrets_key" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = concat(local.role_arns, [local.sso_role_arns, local.root_arn])
+      values   = concat(local.role_arns, [local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 
@@ -77,7 +78,7 @@ data "aws_iam_policy_document" "secrets_key" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = [local.sso_role_arns, local.root_arn]
+      values   = concat([local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 

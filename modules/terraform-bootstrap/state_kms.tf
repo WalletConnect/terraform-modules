@@ -50,7 +50,7 @@ data "aws_iam_policy_document" "state_key" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = [local.repo_runner_role_arns, local.sso_role_arns, local.root_arn]
+      values   = concat([local.repo_runner_role_arns, local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 
@@ -92,7 +92,7 @@ data "aws_iam_policy_document" "state_key" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = [local.sso_role_arns, local.root_arn]
+      values   = concat([local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 
@@ -135,6 +135,13 @@ resource "aws_kms_key" "state" {
   multi_region            = true
   deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.state_key.json
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for arn in var.admin_role_arns : split(":", arn)[4] == local.account_id])
+      error_message = "admin_role_arns must be roles in the account this module runs in."
+    }
+  }
 }
 
 resource "aws_kms_alias" "state" {

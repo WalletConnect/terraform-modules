@@ -14,6 +14,8 @@ locals {
   # This repo's runner roles: the only roles allowed into its bucket and keys.
   repo_runner_role_arns = "arn:aws:iam::${local.account_id}:role/terraform-${var.github_repo}-*"
 
+  admin_role_arns = var.admin_role_arns
+
   state_admin_userids  = [for user in var.state_admins : "*:${user}"]
   secret_users         = distinct(concat(var.state_admins, var.repo_admins))
   secret_users_userids = [for user in local.secret_users : "*:${user}"]
