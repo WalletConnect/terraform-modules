@@ -1,4 +1,4 @@
-# Created by hand at genesis and imported by the caller (README.md).
+# Created by hand at genesis and imported, or created by an apply under an admin role (README.md).
 resource "aws_s3_bucket" "state" {
   bucket = var.bucket_name
 
@@ -131,7 +131,7 @@ data "aws_iam_policy_document" "state_bucket" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = [local.repo_runner_role_arns, local.sso_role_arns, local.root_arn]
+      values   = concat([local.repo_runner_role_arns, local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 
@@ -159,7 +159,7 @@ data "aws_iam_policy_document" "state_bucket" {
     }
   }
 
-  # Runner roles included: only the allowlisted people (via bootstrap) change the bucket.
+  # Runner roles included: only the allowlisted people and admin roles change the bucket.
   statement {
     sid       = "DenyConfigChangesExceptPeople"
     effect    = "Deny"
@@ -174,7 +174,7 @@ data "aws_iam_policy_document" "state_bucket" {
     condition {
       test     = "ArnNotLike"
       variable = "aws:PrincipalArn"
-      values   = [local.sso_role_arns, local.root_arn]
+      values   = concat([local.sso_role_arns, local.root_arn], local.admin_role_arns)
     }
   }
 

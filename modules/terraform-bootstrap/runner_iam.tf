@@ -1,4 +1,5 @@
-# Roles are created by hand at genesis and imported by the caller (README.md).
+# Roles are created by hand at genesis and imported, or created by an apply under an
+# admin role (README.md).
 # The GitHub OIDC provider is shared with other roles: read, not managed.
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"

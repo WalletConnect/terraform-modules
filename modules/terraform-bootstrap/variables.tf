@@ -23,6 +23,23 @@ variable "state_admins" {
   }
 }
 
+variable "admin_role_arns" {
+  description = "ARNs of IAM roles in this account that manage the bucket and keys like the state admins: state objects, use of both keys, and changes to the bucket and key policies. For a pipeline that applies this module, e.g. HCP Terraform's run role. Whoever can assume these roles gets the same access."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.admin_role_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
+    error_message = "admin_role_arns are IAM role ARNs without wildcards, e.g. arn:aws:iam::123456789012:role/TerraformCloud."
+  }
+
+  # A runner role as admin would let CI change the policies that confine it.
+  validation {
+    condition     = alltrue([for arn in var.admin_role_arns : !can(regex(":role/(.+/)?terraform-[^/]+$", arn))])
+    error_message = "admin_role_arns must not be runner roles (terraform-*)."
+  }
+}
+
 variable "create_secrets_key" {
   description = "Create the KMS key for this repo's SOPS secrets file, its alias, and the runner roles' decrypt grant. False for a repo whose SOPS key is managed elsewhere: grant its runner roles decrypt with extra_statements."
   type        = bool

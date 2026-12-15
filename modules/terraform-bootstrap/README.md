@@ -1,6 +1,6 @@
 # terraform-bootstrap
 
-Terraform state and secrets for one repo in one AWS account, without Terraform Cloud.
+Terraform state and secrets for one repo in one AWS account, in S3 instead of HCP Terraform.
 
 It manages:
 
@@ -18,6 +18,7 @@ One call per repo per environment (AWS account), so each repo has its own bucket
 | | State objects | State key | Secrets key | Bucket and key policies |
 |---|---|---|---|---|
 | `state_admins` (Identity Center users) | read, write | use | encrypt, decrypt | change |
+| `admin_role_arns` (IAM roles) | read, write | use | encrypt, decrypt | change |
 | `repo_admins` | no | no | encrypt, decrypt | no |
 | This repo's runner roles | their `state_paths` only; plan roles write only lock files; never `protected_paths` | use | decrypt | no |
 | Other repos' runner roles | no | no | no | no |
@@ -96,15 +97,29 @@ While roots still run in HCP Terraform, `tfc_subjects` lets its dynamic credenti
 
 Trusting HCP Terraform means whoever controls its token signing can assume these roles. Use it for a migration only, and remove the subjects when the last root has moved.
 
+## Applying from HCP Terraform
+
+A root whose state still lives in HCP Terraform can create everything in one apply, with no step by hand. Pass the ARN of the workspace's run role (`TFC_AWS_RUN_ROLE_ARN`) in `admin_role_arns`:
+
+```hcl
+admin_role_arns = [var.tfc_run_role_arn] # e.g. arn:aws:iam::<account>:role/<run role>
+```
+
+Without it the first apply fails. KMS refuses to create a key whose policy would lock its creator out of `kms:PutKeyPolicy`, and the bucket policy would deny the run role every later read and change of the bucket.
+
+Once the resources exist, a state admin moves the root's backend to the bucket. The admin role keeps its access until it is removed from `admin_role_arns`.
+
+Every workspace that can assume the run role gets this access. Check the role's trust policy first: a subject like `organization:<org>:project:*:workspace:*:run_phase:*` lets every workspace in the organization in.
+
 ## Rules for callers
 
-- The root that calls this module (`bootstrap`) is applied only from an allowlisted person's laptop with the Administrator SSO role, never from CI. The policies deny bucket and key changes to the runner roles.
+- The root that calls this module is applied only by a state admin with the Administrator SSO role, or by a pipeline whose role is in `admin_role_arns`. Never by a runner role: the policies deny bucket and key changes to them.
 - Adding or removing a `state_admins` entry needs infra owner approval, not a regular PR review.
 - Once the objects are in state, nobody changes them by hand.
 
 ## First run in an account
 
-Terraform cannot keep its state in a bucket that does not exist yet. So, once per repo and account:
+Terraform cannot keep its state in a bucket that does not exist yet. Unless the root applies from HCP Terraform (above), once per repo and account:
 
 1. **By hand, with the AWS CLI:** the bucket, the keys with `--multi-region` (this cannot change later), their aliases `alias/terraform-state-<repo>` and, unless `create_secrets_key = false`, `alias/terraform-secrets-<repo>`, and SSE-KMS on the bucket with the state key. No policies: the account's default key policy is enough until step 3.
 2. **Import:** the caller's bootstrap root, with its S3 backend pointing at that bucket, imports `module.<name>.aws_s3_bucket.state`, `module.<name>.aws_kms_key.state`, `module.<name>.aws_kms_alias.state`, and with the secrets key `module.<name>.aws_kms_key.secrets[0]` and `module.<name>.aws_kms_alias.secrets[0]` (import IDs: bucket name, key ID, alias name). Runner roles that already exist are imported as `module.<name>.aws_iam_role.terraform["terraform-<repo>-<key>"]`.
